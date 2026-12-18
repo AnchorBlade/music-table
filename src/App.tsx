@@ -436,7 +436,7 @@ function ApiBaseDialog({ onClose, onSaved, showToast }: { onClose: () => void; o
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>自定义 API 地址</h3>
         <p className="hint" style={{ margin: 0 }}>
-          留空则使用公开镜像（仅支持单曲搜索，稳定性一般）。填入自己部署的 music-table 服务端地址可启用完整能力（网易云歌曲/专辑/艺人、专辑详情、Discogs），格式如 <code>https://your-server.example.com/api/</code> 或本地 <code>http://127.0.0.1:5192/api/</code>。
+          留空则自动使用内置的网易云元数据服务（<code>https://music-table-api.pages.dev/api/</code>，提供歌曲/专辑/艺人搜索、专辑详情与封面代理）；该服务不可用时回退公开镜像（仅单曲搜索）。填入自己部署的 BFF 可覆盖，格式如 <code>https://your-server.example.com/api/</code> 或本地 <code>http://127.0.0.1:5192/api/</code>。
         </p>
         <input
           autoFocus

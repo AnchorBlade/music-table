@@ -7,7 +7,7 @@
 //   GET /api/health
 //   GET /api/music/search?provider=netease&type=song|album|artist&q=..&limit=..&offset=..
 //   GET /api/music/album?id=18905
-//   GET /api/music/image?url=https://p1.music.126.net/..   （白名单 *.music.126.net，仅图片）
+//   GET /api/music/image?url=https://p1.music.126.net/..   （白名单 *.music.126.net / *.discogs.com，仅图片）
 //
 // 接口路径与字段映射参考了 nya-owo/cloudy-netease 的 src/search.ts：
 // 直接 GET https://music.163.com/api/cloudsearch/pc 与 /api/v1/album/{id}，普通 UA + Referer 即可。
@@ -165,7 +165,7 @@ async function getNeteaseAlbum(id) {
 
 // ---------- 图片代理（仅封面） ----------
 
-const IMAGE_HOST_SUFFIXES = [".music.126.net"];
+const IMAGE_HOST_SUFFIXES = [".music.126.net", ".discogs.com"];
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 
 function isAllowedImageUrl(raw) {
@@ -198,6 +198,9 @@ async function handle(request, env) {
   const path = url.pathname;
 
   if (path === "/api/health") return json(200, { ok: true, discogs: false });
+
+  // Cloudflare Pages 部署时（存在 env.ASSETS）其它路径回落到静态资源
+  if (env && env.ASSETS && !path.startsWith("/api/")) return env.ASSETS.fetch(request);
 
   if (path === "/api/music/search") {
     const provider = url.searchParams.get("provider") || "netease";
@@ -234,13 +237,14 @@ async function handle(request, env) {
 
   if (path === "/api/music/image") {
     const target = url.searchParams.get("url") || "";
-    if (!isAllowedImageUrl(target)) return json(403, { error: "图片地址不在白名单（仅允许 *.music.126.net）" });
+    if (!isAllowedImageUrl(target)) return json(403, { error: "图片地址不在白名单（仅允许 *.music.126.net / *.discogs.com）" });
     try {
       const up = await fetch(target, {
         headers: { "User-Agent": "Mozilla/5.0 MusicTable/0.2", Referer: "https://music.163.com/" },
-        redirect: "error",
+        redirect: "manual",
         cf: { cacheEverything: true, cacheTtl: 86400 },
       });
+      if (up.status >= 300 && up.status < 400) return json(502, { error: "图片上游发生重定向，已拒绝" });
       if (!up.ok) return json(up.status, { error: `上游图片错误 ${up.status}` });
       const type = up.headers.get("content-type") || "";
       if (!/^image\/(jpeg|jpg|png|webp|gif|avif)/i.test(type)) return json(415, { error: "上游不是图片" });

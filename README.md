@@ -10,28 +10,49 @@
 - 选中后自动下载封面、裁成 1:1 并存入 IndexedDB；支持手动改文字与清空
 - 导出 PNG / JPG、导入导出 JSON、重置
 
-## 两种运行模式
+## 运行模式
 
 | 模式 | 说明 |
 |---|---|
 | **本地服务端模式** | `node server/index.mjs`，自带 BFF：网易云 GET 搜索/专辑详情、Discogs 搜索、图片代理。功能最完整 |
-| **静态托管模式（GitHub Pages）** | 纯前端产物，无 BFF。网易云改用公开镜像 API（VK 音乐 / GD Studio，只有单曲检索且不稳定），封面经 wsrv.nl 代理；Discogs 用浏览器直连并需在“更多 → 设置 Discogs Token”填 Token |
-| **Worker 模式（推荐，无需本地）** | 把 [worker/index.mjs](worker/index.mjs) 部署为 Cloudflare Worker（免费），在页面“更多 → 自定义 API 地址”填入 `https://<worker 域名>/api/`。Worker 只转发网易云「歌曲/专辑/艺人」元数据与封面，不含音频地址、登录或加密逻辑 |
+| **静态托管模式（GitHub Pages）** | 纯前端产物。启动时自动探测内置的云端 BFF `https://music-table-api.pages.dev/api/`：可用则网易云歌曲/专辑/艺人搜索、专辑详情、封面代理全部可用；不可用时回退公开镜像（VK 音乐 / GD Studio，仅单曲搜索）与 wsrv.nl 封面代理。Discogs 仍由浏览器带个人 Token 直连 |
+| **自部署云端 BFF（可选）** | 把 [worker/index.mjs](worker/index.mjs) 部署为 Cloudflare Worker / Pages Function，并在页面“更多 → 自定义 API 地址”填入 `https://<域名>/api/` 覆盖内置地址。只转发网易云「歌曲/专辑/艺人」元数据与封面，不含音频地址、登录或加密逻辑 |
 
-前端启动时会探测 `<base>api/health`：可用则走本地 BFF，否则自动进入静态模式。静态模式下也可以在“更多 → 自定义 API 地址”填入一个自己部署的 BFF 地址（如 `https://your-server.example.com/api/`）切回完整模式。
+前端启动顺序：`VITE_API_BASE`（构建期）→ 自定义 API 地址（localStorage）→ 同源 `/api/health`（本地服务）→ 内置云端 BFF `/api/health` → 公开镜像模式。每条 BFF 地址都会读取 `/api/health` 返回的 `discogs` 字段判断是否由服务端处理 Discogs。
 
-### 部署网易云数据 Worker（不需要本地服务）
+### 内置网易云元数据 BFF（已部署）
 
-[worker/index.mjs](worker/index.mjs) 是单文件 Worker，接口路径与字段映射照搬（借鉴）自 Cloudy 的 cloudy-netease 插件：GET `music.163.com/api/cloudsearch/pc` 与 `/api/v1/album/{id}`，普通 UA/Referer 即可，不需要 eapi/weapi 加密，不涉及音源/播放地址。
+- 地址：`https://music-table-api.pages.dev/api/`（Cloudflare Pages Function，源码见 [worker/index.mjs](worker/index.mjs)）
+- 路由：
+  - `GET /api/health` → `{"ok":true,"discogs":false}`
+  - `GET /api/music/search?provider=netease&type=song|album|artist&q=<关键词>&limit=20&offset=0`
+  - `GET /api/music/album?id=<专辑 id>`
+  - `GET /api/music/image?url=<封面地址>`（仅代理 `*.music.126.net` 与 `*.discogs.com`）
+- 数据来源与字段映射借鉴 Cloudy 的 cloudy-netease 插件（`src/search.ts`）：直接 GET `music.163.com/api/cloudsearch/pc` 与 `/api/v1/album/{id}`，普通 UA/Referer 即可，不需要 eapi/weapi 加密，不涉及音源/播放地址。
 
-方式一（控制台粘贴，最快）：
+### 部署/更新内置 BFF
+
+**方式一：API 脚本直传（推荐）**
+
+```bash
+npm install --ignore-scripts
+npm i -D wrangler                    # 只需一次，提供资源哈希实现
+$env:CF_API_TOKEN="<Cloudflare API Token，需 Pages:Edit>"
+$env:CF_ACCOUNT_ID="<账号 ID>"
+$env:CF_PAGES_PROJECT="music-table-api"
+node scripts/deploy-worker-pages.mjs
+```
+
+脚本会把 `worker/index.mjs` 作为 Pages Function（高级模式 `_worker.js`）直传，并附带 `_routes.json`（仅 `/api/*` 走 Function）。
+
+**方式二：Cloudflare 控制台粘贴 Worker（最快）**
 
 1. 打开 Cloudflare 控制台 → **Workers & Pages** → **Create** → **Create Worker**，起个名字（如 `music-table-api`）→ Deploy。
 2. 点 **Edit code**，把 `worker/index.mjs` 全文粘贴进去 → Deploy。
 3. 浏览器访问 `https://<你的 worker 域名>/api/health` 应返回 `{"ok":true,"discogs":false}`。
-4. 打开 music-table 页面 → 「更多 → 自定义 API 地址」填 `https://<你的 worker 域名>/api/` → 保存并刷新。之后网易云搜索即可用「歌曲 / 专辑 / 艺人」三类检索与专辑详情，封面也走 Worker 代理。
+4. 打开 music-table 页面 → 「更多 → 自定义 API 地址」填 `https://<你的 worker 域名>/api/` → 保存并刷新。
 
-方式二（wrangler）：
+**方式三：wrangler 部署 Worker**
 
 ```bash
 npm i -g wrangler

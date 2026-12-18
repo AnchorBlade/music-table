@@ -12,6 +12,24 @@ import type { MusicItem } from "./types";
 
 let serverBase: string | null = null;
 let staticMode = true;
+/** 当前 BFF 是否提供 Discogs 搜索（/api/health 的 discogs 字段）；不提供时前端用个人 Token 直连 */
+let serverSupportsDiscogs = false;
+
+/**
+ * 默认的网易云元数据服务（Cloudflare Pages Function，只返回歌曲/专辑/艺人信息与封面，
+ * 不涉及音频地址、登录或加密接口）。静态托管时探测可用就自动使用，不可用再回退公开镜像。
+ */
+const DEFAULT_REMOTE_API_BASE = "https://music-table-api.pages.dev/api/";
+
+async function probeHealth(base: string, timeoutMs = 2500): Promise<{ ok: boolean; discogs: boolean } | null> {
+  try {
+    const res = await fetch(`${base}health`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data && data.ok) return { ok: true, discogs: Boolean(data.discogs) };
+  } catch { /* ignore */ }
+  return null;
+}
 
 export async function initApiEnv(): Promise<void> {
   const env: any = (import.meta as any).env || {};
@@ -19,6 +37,7 @@ export async function initApiEnv(): Promise<void> {
   if (env.VITE_API_BASE) {
     serverBase = String(env.VITE_API_BASE).replace(/\/?$/, "/");
     staticMode = false;
+    serverSupportsDiscogs = Boolean((await probeHealth(serverBase))?.discogs);
     return;
   }
   const overrideRaw = getApiOverride();
@@ -27,25 +46,31 @@ export async function initApiEnv(): Promise<void> {
     if (clean) {
       serverBase = clean;
       staticMode = false;
+      serverSupportsDiscogs = Boolean((await probeHealth(clean))?.discogs);
       return;
     }
     // 清掉历史上写入的非法值（例如空输入被补成了 "/"）
     try { localStorage.removeItem(API_OVERRIDE_KEY); } catch { /* ignore */ }
   }
-  try {
-    const base: string = env.BASE_URL || "/";
-    const res = await fetch(`${base}api/health`, { signal: AbortSignal.timeout(2500) });
-    if (res.ok) {
-      const data = await res.json().catch(() => null);
-      if (data && data.ok) {
-        serverBase = `${base}api/`;
-        staticMode = false;
-        return;
-      }
-    }
-  } catch { /* 没有 BFF 时静默回退到静态模式 */ }
+  const base: string = env.BASE_URL || "/";
+  const localHealth = await probeHealth(`${base}api/`);
+  if (localHealth?.ok) {
+    serverBase = `${base}api/`;
+    staticMode = false;
+    serverSupportsDiscogs = localHealth.discogs;
+    return;
+  }
+  // 没有本地 BFF：尝试默认的云端网易云元数据服务
+  const remoteHealth = await probeHealth(DEFAULT_REMOTE_API_BASE, 3000);
+  if (remoteHealth?.ok) {
+    serverBase = DEFAULT_REMOTE_API_BASE;
+    staticMode = false;
+    serverSupportsDiscogs = remoteHealth.discogs;
+    return;
+  }
   serverBase = null;
   staticMode = true;
+  serverSupportsDiscogs = false;
 }
 
 export function isStaticMode(): boolean {
@@ -306,6 +331,10 @@ export async function searchMusic(
   limit = 24,
 ): Promise<{ items: MusicItem[]; total: number }> {
   if (serverBase) {
+    if (provider === "discogs" && !serverSupportsDiscogs) {
+      // 当前 BFF（例如只提供网易云元数据的云端服务）不含 Discogs，改由浏览器用个人 Token 直连
+      return searchDiscogsDirect(q, limit);
+    }
     const params = new URLSearchParams({ provider, type, q, limit: String(limit) });
     const res = await fetch(`${serverBase}music/search?${params.toString()}`);
     const data = await res.json().catch(() => ({}));
@@ -333,6 +362,16 @@ export async function fetchNeteaseAlbum(id: string): Promise<{
   return data;
 }
 
+/** 该图片主机是否在我们的服务端代理白名单内（网易云封面、Discogs 封面） */
+function isServerProxyImageUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host.endsWith(".music.126.net") || host.endsWith(".discogs.com");
+  } catch {
+    return false;
+  }
+}
+
 /** 把远程封面地址转成可写入 Canvas 的可用地址（需要 CORS 才能读像素） */
 export async function resolveCoverForCanvas(url: string | undefined | null, size = 600): Promise<string | null> {
   if (!url) return null;
@@ -344,10 +383,10 @@ export async function resolveCoverForCanvas(url: string | undefined | null, size
     if (!real) return null;
     url = real;
   }
-  if (serverBase) {
+  if (serverBase && isServerProxyImageUrl(url)) {
     return `${serverBase}music/image?url=${encodeURIComponent(url)}`;
   }
-  // 静态模式：wsrv.nl 图片代理，保证 CORS 且限制尺寸
+  // 静态模式或不在代理白名单：wsrv.nl 图片代理，保证 CORS 且限制尺寸
   return `${WSRV}?url=${encodeURIComponent(url)}&w=${size}&h=${size}&fit=cover&output=jpg`;
 }
 
@@ -357,7 +396,7 @@ export function proxiedImage(url: string | undefined | null, size = 300): string
   if (url.startsWith("data:") || url.startsWith("blob:")) return url;
   if (url.startsWith("/")) return url;
   if (url.includes("types=pic")) return url; // JSON 端点交给 resolveCoverForCanvas 处理
-  if (serverBase) return `${serverBase}music/image?url=${encodeURIComponent(url)}`;
+  if (serverBase && isServerProxyImageUrl(url)) return `${serverBase}music/image?url=${encodeURIComponent(url)}`;
   return `${WSRV}?url=${encodeURIComponent(url)}&w=${size}&h=${size}&fit=cover&output=jpg`;
 }
 
