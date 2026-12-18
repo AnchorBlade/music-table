@@ -1,0 +1,8 @@
+name = "music-table-api"
+main = "index.mjs"
+compatibility_date = "2024-11-01"
+
+# 可选：给 Worker 绑定一个 KV 名称空间做 IP 限流；不绑定也能直接跑
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "<你的 KV 名称空间 id>"
