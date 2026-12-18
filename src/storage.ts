@@ -4,21 +4,26 @@ const DB_NAME = "musicTableDB";
 const STORE = "covers";
 const DOC_KEY = "musicTableDoc_v1";
 
+// 默认表内容来自「同人音乐个人喜好表.json」
+const DEFAULT_HEADERS = [
+  "入坑作", "最喜欢", "听最多", "最想安利", "最难安利",
+  "近期喜欢", "喜欢但大众不爱", "讨厌但大众喜欢", "最被低估", "最被高估",
+  "最近在听", "最佳混音", "最差混音", "最喜欢的曲师/制作人", "最讨厌的曲师/制作人",
+  "最冷门", "最燃", "最感动", "最老", "最爽",
+  "最喜欢的专辑", "最想收藏的实体CD", "最喜欢的专辑封面", "最喜欢的社团/厂牌", "最难get的社团/厂牌",
+];
+
 export function defaultDoc(): MusicDoc {
-  const titles = [
-    "最爱的专辑", "最影响我的", "最惊艳的", "最长情的", "最快乐的", "最想安利的",
-    "最喜欢的专辑封面", "最喜欢的现场", "最喜欢的配乐", "最喜欢的OST", "最喜欢的乐队", "最喜欢的歌手",
-    "最爽快的", "最受苦的", "最治愈的", "最致郁的", "最被低估的", "最被高估的",
-    "我的入坑作", "消磨时间就听", "我咋会喜欢这个", "总有一天能听完", "爷青回", "它好小众我好爱",
-  ];
-  const cols = 6, rows = 4;
-  const cells: MusicCell[] = [];
-  for (let i = 0; i < cols * rows; i++) {
-    cells.push({ id: String(i), header: titles[i] ?? `第 ${i + 1} 格`, primary: "", secondary: "" });
-  }
+  const rows = 5, cols = 5;
+  const cells: MusicCell[] = DEFAULT_HEADERS.map((header, i) => ({
+    id: String(i),
+    header,
+    primary: "",
+    secondary: "",
+  }));
   return {
     version: 1,
-    meta: { mainTitle: "我的音乐生涯个人喜好表", subtitle: "把反复听过的声音，放进二十四个格子里" },
+    meta: { mainTitle: "同人音乐个人喜好表", subtitle: "", mainTitleAlign: "center" },
     layout: { rows, cols },
     cells,
   };
@@ -39,6 +44,16 @@ export function loadDoc(): MusicDoc {
     if (raw) {
       const parsed = JSON.parse(raw) as MusicDoc;
       if (parsed && parsed.version === 1 && Array.isArray(parsed.cells)) {
+        // 旧版未改动过的默认表（4×6 音乐生涯表）自动迁移到新的默认表；已有内容的表不动
+        if (
+          parsed.meta?.mainTitle === "我的音乐生涯个人喜好表" &&
+          parsed.meta?.subtitle === "把反复听过的声音，放进二十四个格子里" &&
+          parsed.layout?.rows === 4 &&
+          parsed.layout?.cols === 6 &&
+          parsed.cells.every((c) => !c.primary && !c.secondary && !c.coverUrl && !c.coverLocal)
+        ) {
+          return defaultDoc();
+        }
         return parsed;
       }
     }
