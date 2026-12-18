@@ -14,10 +14,30 @@
 
 | 模式 | 说明 |
 |---|---|
-| **本地服务端模式** | `node server/index.mjs`，自带 BFF：网易云 eapi 搜索/专辑详情、Discogs 搜索、图片代理。功能最完整 |
+| **本地服务端模式** | `node server/index.mjs`，自带 BFF：网易云 GET 搜索/专辑详情、Discogs 搜索、图片代理。功能最完整 |
 | **静态托管模式（GitHub Pages）** | 纯前端产物，无 BFF。网易云改用公开镜像 API（VK 音乐 / GD Studio，只有单曲检索且不稳定），封面经 wsrv.nl 代理；Discogs 用浏览器直连并需在“更多 → 设置 Discogs Token”填 Token |
+| **Worker 模式（推荐，无需本地）** | 把 [worker/index.mjs](worker/index.mjs) 部署为 Cloudflare Worker（免费），在页面“更多 → 自定义 API 地址”填入 `https://<worker 域名>/api/`。Worker 只转发网易云「歌曲/专辑/艺人」元数据与封面，不含音频地址、登录或加密逻辑 |
 
 前端启动时会探测 `<base>api/health`：可用则走本地 BFF，否则自动进入静态模式。静态模式下也可以在“更多 → 自定义 API 地址”填入一个自己部署的 BFF 地址（如 `https://your-server.example.com/api/`）切回完整模式。
+
+### 部署网易云数据 Worker（不需要本地服务）
+
+[worker/index.mjs](worker/index.mjs) 是单文件 Worker，接口路径与字段映射照搬（借鉴）自 Cloudy 的 cloudy-netease 插件：GET `music.163.com/api/cloudsearch/pc` 与 `/api/v1/album/{id}`，普通 UA/Referer 即可，不需要 eapi/weapi 加密，不涉及音源/播放地址。
+
+方式一（控制台粘贴，最快）：
+
+1. 打开 Cloudflare 控制台 → **Workers & Pages** → **Create** → **Create Worker**，起个名字（如 `music-table-api`）→ Deploy。
+2. 点 **Edit code**，把 `worker/index.mjs` 全文粘贴进去 → Deploy。
+3. 浏览器访问 `https://<你的 worker 域名>/api/health` 应返回 `{"ok":true,"discogs":false}`。
+4. 打开 music-table 页面 → 「更多 → 自定义 API 地址」填 `https://<你的 worker 域名>/api/` → 保存并刷新。之后网易云搜索即可用「歌曲 / 专辑 / 艺人」三类检索与专辑详情，封面也走 Worker 代理。
+
+方式二（wrangler）：
+
+```bash
+npm i -g wrangler
+wrangler login                       # 或 export CLOUDFLARE_API_TOKEN=...
+cd worker && wrangler deploy
+```
 
 ### 本地运行
 
