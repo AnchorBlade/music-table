@@ -21,11 +21,16 @@ export async function initApiEnv(): Promise<void> {
     staticMode = false;
     return;
   }
-  const override = getApiOverride();
-  if (override) {
-    serverBase = override;
-    staticMode = false;
-    return;
+  const overrideRaw = getApiOverride();
+  if (overrideRaw) {
+    const clean = normalizeApiOverride(overrideRaw);
+    if (clean) {
+      serverBase = clean;
+      staticMode = false;
+      return;
+    }
+    // 清掉历史上写入的非法值（例如空输入被补成了 "/"）
+    try { localStorage.removeItem(API_OVERRIDE_KEY); } catch { /* ignore */ }
   }
   try {
     const base: string = env.BASE_URL || "/";
@@ -59,23 +64,39 @@ const WSRV = "https://wsrv.nl/";
 const DISCOGS_TOKEN_KEY = "musicTableDiscogsToken";
 const API_OVERRIDE_KEY = "musicTableApiBase";
 
+/** 校验并规范化自定义 BFF 地址：空值返回 ""；必须以 /api 结尾，且是 http(s) 绝对地址或 / 开头的路径。 */
+function normalizeApiOverride(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith("/")) return "";
+  if (!/\/api\/?$/i.test(trimmed)) return "";
+  return trimmed.replace(/\/?$/, "/");
+}
+
 /** 运行时自定义 BFF 地址（例如自己部署的 Node 服务），必须以 /api/ 结尾 */
 export function getApiOverride(): string {
   try {
-    return localStorage.getItem(API_OVERRIDE_KEY) || "";
+    return normalizeApiOverride(localStorage.getItem(API_OVERRIDE_KEY) || "");
   } catch {
     return "";
   }
 }
 
-export function setApiOverride(url: string) {
+/**
+ * 保存自定义 BFF 地址。空输入表示清除（回到公共镜像）；非空但格式不对时不写入。
+ * 返回 { ok, clean }：ok=false 表示输入非法。
+ */
+export function setApiOverride(url: string): { ok: boolean; clean: string } {
+  const raw = String(url ?? "").trim();
+  const clean = normalizeApiOverride(raw);
+  if (raw && !clean) return { ok: false, clean: "" };
   try {
-    const clean = url.trim().replace(/\/?$/, "/");
     if (clean) localStorage.setItem(API_OVERRIDE_KEY, clean);
     else localStorage.removeItem(API_OVERRIDE_KEY);
-    serverBase = clean || null;
-    staticMode = !clean;
   } catch { /* ignore */ }
+  serverBase = clean || null;
+  staticMode = !clean;
+  return { ok: true, clean };
 }
 
 export function getDiscogsToken(): string {

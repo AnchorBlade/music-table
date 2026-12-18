@@ -369,7 +369,11 @@ export function App() {
         <DiscogsTokenDialog onClose={() => setDiscogsDialogOpen(false)} showToast={showToast} />
       )}
       {apiDialogOpen && (
-        <ApiBaseDialog onClose={() => { setApiDialogOpen(false); window.location.reload(); }} showToast={showToast} />
+        <ApiBaseDialog
+          onClose={() => setApiDialogOpen(false)}
+          onSaved={() => { setApiDialogOpen(false); showToast("正在重新加载…"); window.setTimeout(() => window.location.reload(), 400); }}
+          showToast={showToast}
+        />
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -403,19 +407,36 @@ function AlignPicker({ value, onChange }: { value: TextAlign; onChange: (v: Text
   );
 }
 
-function ApiBaseDialog({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
+function ApiBaseDialog({ onClose, onSaved, showToast }: { onClose: () => void; onSaved: () => void; showToast: (m: string) => void }) {
   const [url, setUrl] = useState(getApiOverride());
   const save = () => {
-    setApiOverride(url.trim());
-    showToast(url.trim() ? "已保存 API 地址，将重新加载页面" : "已清除 API 地址，将使用公共镜像");
-    onClose();
+    const raw = url.trim();
+    if (!raw) {
+      setApiOverride("");
+      showToast("已清除自定义地址，使用公共镜像");
+      onSaved();
+      return;
+    }
+    const res = setApiOverride(raw);
+    if (!res.ok) {
+      showToast("地址格式不对：应为 http(s)://…/api/ 或以 / 开头的 /api/ 路径");
+      return;
+    }
+    showToast("已保存 API 地址");
+    onSaved();
+  };
+  const clear = () => {
+    setUrl("");
+    setApiOverride("");
+    showToast("已清除自定义地址，使用公共镜像");
+    onSaved();
   };
   return (
     <div className="modal-mask" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>自定义 API 地址</h3>
         <p className="hint" style={{ margin: 0 }}>
-          留空则使用公开镜像（仅支持单曲搜索，稳定性一般）。填入自己部署的 music-table 服务端地址可启用完整能力（网易云歌曲/专辑/艺人、专辑详情、Discogs），格式如 <code>https://your-server.example.com/api/</code>。
+          留空则使用公开镜像（仅支持单曲搜索，稳定性一般）。填入自己部署的 music-table 服务端地址可启用完整能力（网易云歌曲/专辑/艺人、专辑详情、Discogs），格式如 <code>https://your-server.example.com/api/</code> 或本地 <code>http://127.0.0.1:5192/api/</code>。
         </p>
         <input
           autoFocus
@@ -425,7 +446,7 @@ function ApiBaseDialog({ onClose, showToast }: { onClose: () => void; showToast:
           onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") onClose(); }}
         />
         <div className="modal-actions">
-          <button className="btn" onClick={() => { setUrl(""); setApiOverride(""); showToast("已清除 API 地址"); onClose(); }}>清除</button>
+          <button className="btn" onClick={clear}>清除</button>
           <button className="btn primary" onClick={save}>保存并刷新</button>
         </div>
       </div>
@@ -440,7 +461,7 @@ function DiscogsTokenDialog({ onClose, showToast }: { onClose: () => void; showT
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Discogs Token</h3>
         <p className="hint" style={{ margin: 0 }}>
-          在 discogs.com 注册应用后生成 Token，仅保存在本机浏览器中，用于直连 Discogs 搜索专辑（Master）。本地服务端模式下不需要，Token 由服务端环境变量提供。
+          请在 Discogs 账号设置里生成 <b>Personal Access Token</b>（Settings → Developers → Generate new token），不要填应用页的 Consumer Key/Secret。Token 仅保存在本机浏览器中，用于直连 Discogs 搜索专辑（Master）。本地服务端模式下不需要，Token 由服务端环境变量提供。
         </p>
         <input
           autoFocus
