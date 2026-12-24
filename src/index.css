@@ -38,6 +38,8 @@ body {
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { background: #74491a; }
+.btn.light { background: #fff; color: var(--ink); border-color: var(--line); }
+.btn.light:hover { background: var(--accent-soft); }
 
 .menu-wrap { position: relative; }
 .menu {
@@ -135,9 +137,16 @@ body {
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .modal-actions .btn { background: #fff; color: var(--ink); border-color: var(--line); }
 .modal-actions .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.file-btn { display: flex; align-items: center; justify-content: center; width: 100%; padding: 9px 14px; cursor: pointer; }
+.file-btn input { display: none; }
+.custom-url-row { display: flex; gap: 8px; }
+.custom-url-row input { flex: 1; min-width: 0; }
+.form-error { color: #b3261e; font-size: 12px; }
+.custom-image-actions { justify-content: space-between; }
 
 .search-modal { width: 860px; height: 78vh; max-height: 640px; }
 .search-head { display: flex; justify-content: space-between; align-items: center; }
+.search-head-actions { display: flex; align-items: center; gap: 10px; }
 .close-x { border: none; background: transparent; font-size: 16px; cursor: pointer; color: var(--muted); }
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
 .tab { border: none; background: transparent; padding: 8px 14px; cursor: pointer; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; }

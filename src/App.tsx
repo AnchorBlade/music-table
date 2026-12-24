@@ -21,6 +21,7 @@ export function App() {
   const [editingMeta, setEditingMeta] = useState<"title" | "subtitle" | null>(null);
   const [editingCell, setEditingCell] = useState<{ index: number; field: "header" | "primary" | "secondary" } | null>(null);
   const [searchOpen, setSearchOpen] = useState<{ index: number; preset?: "discogs"; presetQuery?: string; presetResults?: MusicItem[] } | null>(null);
+  const [customImageOpen, setCustomImageOpen] = useState<{ index: number } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [discogsDialogOpen, setDiscogsDialogOpen] = useState(false);
   const [apiDialogOpen, setApiDialogOpen] = useState(false);
@@ -170,6 +171,76 @@ export function App() {
     return true;
   };
 
+  // 自定义图片：裁剪为 600×600 后存入 IndexedDB，仅替换当前格子的封面
+  const applyCustomImageData = async (index: number, src: string) => {
+    const cropped = await centerCropSquare(src, 600);
+    const previousLocal = doc.cells[index]?.coverLocal;
+    const coverId = `cover-${index}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    await putCover(coverId, cropped);
+    updateCell(index, { coverLocal: coverId, coverUrl: undefined });
+    if (previousLocal && previousLocal !== coverId) {
+      try { await deleteCover(previousLocal); } catch { /* ignore */ }
+    }
+  };
+
+  const applyCustomImageFile = async (index: number, file: File) => {
+    if (!file.type.startsWith("image/")) throw new Error("请选择图片文件");
+    if (file.size > 20 * 1024 * 1024) throw new Error("图片太大（最大 20MB）");
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      await applyCustomImageData(index, objectUrl);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  };
+
+  const applyCustomImageUrl = async (index: number, rawUrl: string) => {
+    const url = rawUrl.trim();
+    if (!url) throw new Error("请输入图片地址");
+    if (!/^(https?:\/\/|data:image\/)/i.test(url)) throw new Error("地址需以 http(s):// 或 data:image/ 开头");
+    if (url.startsWith("data:")) {
+      await applyCustomImageData(index, url);
+      return;
+    }
+    try {
+      await applyCustomImageData(index, url);
+    } catch {
+      // 部分图床不允许跨域读取，回退到支持 CORS 的图片代理再裁剪
+      const proxied = `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=1200&h=1200&fit=cover&output=jpg`;
+      await applyCustomImageData(index, proxied);
+    }
+  };
+
+  const clearCellImage = async (index: number) => {
+    const previousLocal = doc.cells[index]?.coverLocal;
+    if (previousLocal) {
+      try { await deleteCover(previousLocal); } catch { /* ignore */ }
+    }
+    updateCell(index, { coverLocal: undefined, coverUrl: undefined });
+  };
+
+  const clearCell = async (index: number) => {
+    const previousLocal = doc.cells[index]?.coverLocal;
+    if (previousLocal) {
+      try { await deleteCover(previousLocal); } catch { /* ignore */ }
+    }
+    updateCell(index, {
+      primary: "", secondary: "", coverUrl: undefined, coverLocal: undefined,
+      source: undefined, extra: undefined,
+    });
+  };
+
+  const clearAllCells = async () => {
+    if (!confirm("清空所有文字和图片？")) return;
+    for (const cell of doc.cells) {
+      if (cell.coverLocal) {
+        try { await deleteCover(cell.coverLocal); } catch { /* ignore */ }
+      }
+    }
+    setDoc((d) => ({ ...d, cells: d.cells.map((c) => ({ id: c.id, header: c.header, primary: "", secondary: "" })) }));
+    setMenuOpen(false);
+  };
+
   // 用 Discogs 匹配专辑信息：从网易云歌曲的专辑名反查，结果让用户点选确认
   const matchDiscogsAlbum = async (index: number) => {
     const cell = doc.cells[index];
@@ -251,7 +322,7 @@ export function App() {
                   导入 JSON
                   <input type="file" accept="application/json" onChange={(e) => { const f = e.target.files?.[0]; if (f) importJson(f); e.currentTarget.value = ""; }} />
                 </label>
-                <button onClick={() => { if (confirm("清空所有文字和图片？")) { setDoc((d) => ({ ...d, cells: d.cells.map((c) => ({ id: c.id, header: c.header, primary: "", secondary: "" })) })); setMenuOpen(false); } }}>清空内容</button>
+                <button onClick={() => void clearAllCells()}>清空内容</button>
               </div>
             )}
           </div>
@@ -298,7 +369,7 @@ export function App() {
               <label>对齐</label>
               <AlignPicker value={doc.meta.subtitleAlign ?? "left"} onChange={(subtitleAlign) => updateMeta({ subtitleAlign })} />
             </div>
-            <p className="hint">点击画布上的封面区域可以搜索音乐；点击表头/文字可单独编辑。也可以直接改下面的格子列表。</p>
+          <p className="hint">点击画布上的封面区域可以搜索音乐；点击表头/文字可单独编辑。也可以在下面给任意格子上传自定义图片。</p>
           </div>
 
           <div className="panel cell-panel">
@@ -316,8 +387,9 @@ export function App() {
                   <label>副文字<input value={cell.secondary} onChange={(e) => updateCell(index, { secondary: e.target.value })} /></label>
                   <div className="cell-actions">
                     <button onClick={() => setSearchOpen({ index })}>搜索封面/歌曲</button>
-                    {cell.primary && (
-                      <button onClick={() => { updateCell(index, { primary: "", secondary: "", coverUrl: undefined, coverLocal: undefined, source: undefined, extra: undefined }); }}>清空</button>
+                    <button onClick={() => setCustomImageOpen({ index })}>自定义图片</button>
+                    {(cell.primary || cell.secondary || cell.coverLocal || cell.coverUrl) && (
+                      <button onClick={() => clearCell(index)}>清空</button>
                     )}
                     {cell.source?.provider === "netease" && cell.source.kind === "song" && (
                       <button onClick={() => matchDiscogsAlbum(index)}>用 Discogs 补专辑</button>
@@ -363,6 +435,18 @@ export function App() {
           presetResults={searchOpen.presetResults}
           onClose={() => setSearchOpen(null)}
           onSelect={handleSelectItem}
+          onCustomImage={(index) => { setSearchOpen(null); setCustomImageOpen({ index }); }}
+        />
+      )}
+      {customImageOpen && (
+        <CustomImageDialog
+          index={customImageOpen.index}
+          hasImage={Boolean(doc.cells[customImageOpen.index]?.coverLocal || doc.cells[customImageOpen.index]?.coverUrl)}
+          onApplyFile={applyCustomImageFile}
+          onApplyUrl={applyCustomImageUrl}
+          onClear={clearCellImage}
+          onClose={() => setCustomImageOpen(null)}
+          showToast={showToast}
         />
       )}
       {discogsDialogOpen && (
@@ -499,8 +583,100 @@ function TextDialog({ title, value, onCancel, onSave }: { title: string; value: 
   );
 }
 
+function CustomImageDialog({
+  index, hasImage, onApplyFile, onApplyUrl, onClear, onClose, showToast,
+}: {
+  index: number;
+  hasImage: boolean;
+  onApplyFile: (index: number, file: File) => Promise<void>;
+  onApplyUrl: (index: number, url: string) => Promise<void>;
+  onClear: (index: number) => Promise<void>;
+  onClose: () => void;
+  showToast: (m: string) => void;
+}) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = async (label: string, action: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    try {
+      await action();
+      onClose();
+      showToast(`已更新第 ${index + 1} 格图片`);
+    } catch (err) {
+      setError((err as Error).message || "图片处理失败");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clear = async () => {
+    setBusy("清除中…");
+    setError(null);
+    try {
+      await onClear(index);
+      onClose();
+      showToast(`已清除第 ${index + 1} 格图片`);
+    } catch (err) {
+      setError((err as Error).message || "清除失败");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.currentTarget.value = "";
+    if (!file) return;
+    void apply("正在处理图片…", () => onApplyFile(index, file));
+  };
+
+  return (
+    <div className="modal-mask" onClick={() => { if (!busy) onClose(); }}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>自定义图片 · 第 {index + 1} 格</h3>
+        <p className="hint" style={{ margin: 0 }}>
+          上传本地图片或填写图片 URL；会自动居中裁成方形并保存在浏览器本地。仅替换当前格子的图片，不会改文字。支持 JPG / PNG / WebP / GIF 等。
+        </p>
+        <label className="btn light file-btn">
+          {busy === "正在处理图片…" ? "处理中…" : "选择本地图片"}
+          <input type="file" accept="image/*" disabled={Boolean(busy)} onChange={onFileChange} />
+        </label>
+        <div className="custom-url-row">
+          <input
+            placeholder="或输入图片 URL：https://example.com/cover.jpg"
+            value={url}
+            disabled={Boolean(busy)}
+            onChange={(e) => setUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && url.trim() && !busy) void apply("正在处理图片…", () => onApplyUrl(index, url));
+              if (e.key === "Escape" && !busy) onClose();
+            }}
+          />
+          <button
+            className="btn primary"
+            disabled={Boolean(busy) || !url.trim()}
+            onClick={() => { if (url.trim()) void apply("正在处理图片…", () => onApplyUrl(index, url)); }}
+          >
+            {busy === "正在处理图片…" ? "处理中…" : "应用"}
+          </button>
+        </div>
+        {error && <div className="form-error">{error}</div>}
+        <div className="modal-actions custom-image-actions">
+          <button className="btn" disabled={Boolean(busy) || !hasImage} onClick={() => void clear()}>
+            {busy === "清除中…" ? "清除中…" : "清除图片"}
+          </button>
+          <button className="btn" disabled={Boolean(busy)} onClick={onClose}>关闭</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SearchDialog({
-  index, preset, presetQuery, presetResults, onClose, onSelect,
+  index, preset, presetQuery, presetResults, onClose, onSelect, onCustomImage,
 }: {
   index: number;
   preset?: "discogs";
@@ -508,6 +684,7 @@ function SearchDialog({
   presetResults?: MusicItem[];
   onClose: () => void;
   onSelect: (index: number, item: MusicItem) => void;
+  onCustomImage: (index: number) => void;
 }) {
   const [provider, setProvider] = useState<"netease" | "discogs">(preset ?? "netease");
   const [type, setType] = useState<"song" | "album" | "artist">("song");
@@ -584,7 +761,10 @@ function SearchDialog({
       <div className="modal search-modal" onClick={(e) => e.stopPropagation()}>
         <div className="search-head">
           <h3>为第 {index + 1} 格选择音乐</h3>
-          <button className="close-x" onClick={onClose} aria-label="关闭">✕</button>
+          <div className="search-head-actions">
+            <button className="btn light" onClick={() => onCustomImage(index)}>自定义图片</button>
+            <button className="close-x" onClick={onClose} aria-label="关闭">✕</button>
+          </div>
         </div>
         <div className="tabs">
           <button className={provider === "netease" ? "tab active" : "tab"} onClick={() => switchProvider("netease")}>网易云音乐</button>
